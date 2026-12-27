@@ -2,7 +2,7 @@ const { player, playerState } = require('../../models/player');
 const { speeds, timeLabel } = require('../../utils/contracts');
 const { subscribe } = require('../../utils/events');
 Component({
-    properties: { chapter: Object, title: String, frozen: Boolean, isPodcast: Boolean, isFavorites: Boolean, queueIndex: Number, queueTotal: Number },
+    properties: { chapter: Object, chapterStatus: String, title: String, frozen: Boolean, isPodcast: Boolean, isFavorites: Boolean, queueIndex: Number, queueTotal: Number },
     observers: { 'queueIndex, queueTotal': function () { if (this.alive) this.refresh(); } },
     data: { state: {}, speeds, speedOpen: false, percent: 0, current: '00:00', duration: '00:00', loadingModal: false, loadingKind: 'loading' },
     lifetimes: {

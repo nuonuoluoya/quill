@@ -3,7 +3,7 @@
   <view class="reader-top">
     <view class="reader-heading"><view class="reader-title serif">{{title}}</view><button size="default" class="chapter-button" bindtap="showChapters"><view class="pill-border" aria-hidden="true"/>{{catalogLabel}}<q-icon name="arrow-forward" size="20"/></button></view>
     <view class="search"><q-icon name="search" size="19" color="muted"/><input value="{{query}}" bindinput="search" placeholder="{{isPodcast?'搜索当前部分':isTv?'搜索本集':'搜索本章'}}" confirm-type="search" maxlength="120"/></view>
-    <view class="reader-mode"><text class="content-label">{{chapterMode?'正在全文播放':isPodcast?'逐句学习':book.contentScope==='sample'?'样本内容':'完整内容'}}</text><button size="default" wx:if="{{chapter && !chapterMode}}" class="full-play" disabled="{{frozen || chapter.chapterAudio.status!=='available'}}" bindtap="fullPlay"><q-icon name="play-outline" size="20"/><text>{{chapter.chapterAudio.status==='available'?'全文播放':isPodcast?'暂无整段音频':'暂无整章音频'}}</text></button></view>
+    <view class="reader-mode"><text class="content-label">{{chapter && chapterStatus ? chapterStatus : isPodcast?'逐句学习':book.contentScope==='sample'?'样本内容':'完整内容'}}</text><button size="default" wx:if="{{chapter && !chapterStatus}}" class="full-play" disabled="{{frozen || chapter.chapterAudio.status!=='available'}}" bindtap="fullPlay"><q-icon name="play-outline" size="20"/><text>{{chapter.chapterAudio.status==='available'?'全文播放':isPodcast?'暂无整段音频':'暂无整章音频'}}</text></button></view>
     <button size="default" wx:if="{{updated}}" class="notice" bindtap="updateContent">本书有新版本 · 点击更新</button>
     <view wx:if="{{offline || notice}}" class="notice"><q-icon name="warning" color="muted" size="19"/><text>{{offline?'网络已断开 · 进度已保存在本机':notice}}</text></view>
     <button size="default" wx:if="{{favoriteError}}" class="quiet small" bindtap="refreshFavorites">{{favoriteError}}</button>
@@ -16,7 +16,7 @@
       <view wx:if="{{!rows.length}}" class="empty">{{query?'没有找到匹配的句子':isPodcast?'当前部分暂无正文':'本章暂无正文'}}</view><button size="default" wx:if="{{more}}" class="action quiet" bindtap="more">加载更多句子</button>
     </block>
   </scroll-view>
-  <q-player-dock wx:if="{{chapter}}" id="player-dock" chapter="{{chapter}}" title="{{title}}" frozen="{{frozen}}" is-podcast="{{isPodcast}}" bindlocate="locate" bindspeed="changeSpeed" bindshadow="openShadowing"/>
+  <q-player-dock wx:if="{{chapter}}" id="player-dock" chapter="{{chapter}}" chapter-status="{{chapterStatus}}" title="{{title}}" frozen="{{frozen}}" is-podcast="{{isPodcast}}" bindlocate="locate" bindspeed="changeSpeed" bindshadow="openShadowing"/>
   <q-shadowing id="shadowing"/>
   <q-sheet open="{{sheet}}" title="{{isPodcast?'选择期与部分':isTv?'选择剧集':'选择章节'}}" bindclose="hideChapters">
     <view class="sheet-book muted serif">{{book.title}} · {{isPodcast?'播客节目':book.contentScope==='sample'?'样本内容':'完整内容'}}</view>

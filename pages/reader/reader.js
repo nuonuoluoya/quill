@@ -15,8 +15,19 @@ const { shadowing, shadowState } = require('../../models/shadowing');
 const { cleanupState } = require('../../models/audio-cleanup');
 const { favorites } = require('../../models/favorites');
 const { favoriteId, reference } = require('../../utils/favorites');
+function chapterStatus(state, isPodcast) {
+    if (state.mode !== 'chapter') return '';
+    switch (state.status) {
+        case 'loading': return '正在准备全文';
+        case 'playing': return '正在全文播放';
+        case 'paused': return '全文播放已暂停';
+        case 'ended': return isPodcast ? '当前部分播放完毕' : '本章播放完毕';
+        case 'error': return '全文播放失败';
+        default: return '全文播放已取消';
+    }
+}
 Page({
-    data: { scrollEpoch: 0, openedId: '', pendingFavorite: '', favoriteError: '', favoriteFrozen: false, chapterLabel: '章节', chapterOptions: [], seasons: [], selectedSeasonId: '', seasonIndex: 0, catalogLabel: '章节', unitLabel: '章', isTv: false, isPodcast: false, chapterMode: false, offline: false, book: null, chapter: null, title: '听力阅读', rows: [], query: '', target: '', sheet: false, error: '', notice: '', updated: false, busy: true, frozen: false, hiddenCurrent: false, status: '', more: false },
+    data: { scrollEpoch: 0, openedId: '', pendingFavorite: '', favoriteError: '', favoriteFrozen: false, chapterLabel: '章节', chapterOptions: [], seasons: [], selectedSeasonId: '', seasonIndex: 0, catalogLabel: '章节', unitLabel: '章', isTv: false, isPodcast: false, chapterStatus: '', offline: false, book: null, chapter: null, title: '听力阅读', rows: [], query: '', target: '', sheet: false, error: '', notice: '', updated: false, busy: true, frozen: false, hiddenCurrent: false, status: '', more: false },
     onLoad(q) { this.bookId = q.bookId || ''; this.buildId = q.buildId || ''; this.chapterId = q.chapterId || ''; this.sentenceId = q.sentenceId || ''; this.alive = true; this.networkChange = e => { if (this.alive) this.setData({ offline: !e.isConnected }); }; if (wx.onNetworkStatusChange) wx.onNetworkStatusChange(this.networkChange); if (wx.getNetworkType) wx.getNetworkType({ success: e => this.networkChange({ isConnected: e.networkType !== 'none' }) }); this.active = true; this.epoch = 0; this.limit = 40; this.userScrolled = false; this.off = subscribe(() => this.refresh()); this.identityOff = onIdentityChange(() => { this.epoch++; if (this.ownsPlayer()) { shadowing.reset(); player.dispose(); } this.setData({ book: null, chapter: null, rows: [], openedId: '', pendingFavorite: '', favoriteError: '' }); if (this.active) this.load(); else this.needsIdentityLoad = true; }); this.load(); },
     onShow() { this.active = true; if (this.needsIdentityLoad) { this.needsIdentityLoad = false; this.load(); } else if (this.data.book && this.data.chapter) { if (!this.ownsPlayer()) { player.load(this.data.book, this.data.chapter, this.resumeIndex || 0); player.onEnded = null; this.bindSelection(); } this.refreshFavorites(); this.renderKey = ''; this.refresh(); } shadowing.resume(); player.setForeground(true); this.checkAccess(); clearInterval(this.timer); this.timer = setInterval(() => this.checkAccess(), 60000); },
     onHide() { if (this.ownsPlayer()) this.resumeIndex = playerState.index; this.favoriteRequest = (this.favoriteRequest || 0) + 1; this.favoriteWrite = (this.favoriteWrite || 0) + 1; this.setData({ openedId: '', pendingFavorite: '' }); this.active = false; this.updateRequest = (this.updateRequest || 0) + 1; if (this.updateLoadEpoch === this.epoch && this.data.busy) { this.epoch++; this.updateLoadEpoch = null; this.setData({ busy: false, error: '内容更新已取消，请重试' }); } else if (this.data.busy) { this.epoch++; this.needsIdentityLoad = true; this.setData({ busy: false }); } if (this.ownsPlayer()) { shadowing.interrupt(); player.setForeground(false); } progressStore.flushAll(); clearInterval(this.timer); },
@@ -62,12 +73,22 @@ Page({
         if (key === this.renderKey)
             return;
         this.renderKey = key;
-        this.setData({ favoriteFrozen: shadowState.open, chapterMode: s.mode === 'chapter', rows: filtered.slice(0, this.limit).map(item => { const saved = favorites.states.get(favoriteId(reference(this.data.book,c,item))); return { ...item, saved: saved?.saved === true, favoriteKnown: !!saved, number: String(item.index).padStart(3, '0'), available: playable(item), reason: (item.alignment.reasons || []).join(' · '), selected: s.mode === 'sentence' && item.index - 1 === s.index, playing: s.status === 'playing' && item.index - 1 === s.index }; }), more: filtered.length > this.limit, hiddenCurrent: s.mode === 'sentence' && !!current && !filtered.some(x => x.id === current.id), frozen, status: progressStore.status(this.data.book) });
+        const rows = filtered.slice(0, this.limit).map(item => {
+            const saved = favorites.states.get(favoriteId(reference(this.data.book, c, item)));
+            const selected = item.index - 1 === s.index;
+            return { ...item, saved: saved?.saved === true, favoriteKnown: !!saved,
+                number: String(item.index).padStart(3, '0'), available: playable(item),
+                reason: (item.alignment.reasons || []).join(' · '), selected,
+                playing: selected && s.mode === 'sentence' && s.status === 'playing' };
+        });
+        this.setData({ favoriteFrozen: shadowState.open, chapterStatus: chapterStatus(s, this.data.isPodcast),
+            rows, more: filtered.length > this.limit, frozen, status: progressStore.status(this.data.book),
+            hiddenCurrent: s.mode === 'sentence' && !!current && !filtered.some(x => x.id === current.id) });
     },
     save(index = playerState.index) { const b = this.data.book, c = this.data.chapter; if (!this.active || !this.ownsPlayer() || !b || !c || progressStore.get(b).state.resetting)
         return; const s = c.sentences[index]; if (!s)
         return; progressStore.update(b, { bookId: b.bookId, textRevision: b.textRevision, sourceBuildId: b.buildId, chapterId: c.chapterId, sentenceId: s.id, preferredSpeed: playerState.speed, updatedAt: new Date().toISOString() }, s.index); },
-    async load(newest = false, current = () => true) { if (!this.alive || !this.active || !current()) return; const op = ++this.epoch; shadowing.close(); player.dispose(); this.limit = 40; this.renderKey = ''; this.setData({ openedId: '', pendingFavorite: '', favoriteError: '', busy: true, error: '', notice: '', query: '', chapter: null, rows: [] }); try {
+    async load(newest = false, current = () => true) { if (!this.alive || !this.active || !current()) return; const op = ++this.epoch; shadowing.close(); player.dispose(); this.limit = 40; this.renderKey = ''; this.setData({ openedId: '', pendingFavorite: '', favoriteError: '', busy: true, error: '', notice: '', query: '', chapter: null, chapterStatus: '', rows: [] }); try {
         const b = this.buildId && !newest ? await api('/books/' + encodeURIComponent(this.bookId) + '/builds/' + encodeURIComponent(this.buildId)).then(checkBook) : await content.book(this.bookId);
         if (!this.alive || op !== this.epoch || !this.active || !current()) return;
         const id = b.chapters.some(c => c.id === this.chapterId) ? this.chapterId : (b.chapters.find(c => c.sentenceCount > 0) || b.chapters[0] || {}).id;

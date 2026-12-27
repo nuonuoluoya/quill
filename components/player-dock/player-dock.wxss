@@ -24,7 +24,8 @@
 .loading{font-size:26px}
 .playback-error{text-align:center;padding:12px 0 18px;border-top:1px solid #DCDDD8;margin-top:8px}
 .playback-error .small,.playback-error .ui-button.ui-button.small{margin-top:6px}
-.retry-play,.ui-button.ui-button.retry-play{display:flex;align-items:center;justify-content:center;gap:12px;padding:12px;width:100%}
+.retry-actions{flex-wrap:wrap}
+.retry-play,.ui-button.ui-button.retry-play{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 6px;flex:1 1 116px}
 .dock .primary,.dock .ui-button.ui-button.primary{color:#fff}
 .loading-overlay{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(20,25,23,.44)}
 .loading-dialog{width:calc(100% - 64px);max-width:340px;box-sizing:border-box;padding:26px 22px 20px;border-radius:18px;background:#F9F8F5;text-align:center}

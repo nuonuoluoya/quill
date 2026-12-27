@@ -273,7 +273,8 @@ class Player {
                 if (!current() || !this.allowed || !this.foreground || !this.seeking)
                     return;
                 this.seeking = false;
-                if (Math.abs(audio.currentTime - this.offset) > 1) {
+                const position = audio.currentTime;
+                if (!Number.isFinite(position) || position < 0 || Math.abs(position - this.offset) > 1) {
                     this.failure('无法恢复原播放位置，请重试或从头播放', false);
                     return;
                 }

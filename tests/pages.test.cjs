@@ -41,6 +41,62 @@ test('reader row and actual dock actions close swipes before playback; failures,
     dock.properties.frozen=true;dock.action({currentTarget:{dataset:{action:'previous'}}});p.data.frozen=true;p.playRow({detail:{id:'s2',index:2}});assert.equal(p.data.openedId,'s1');assert.equal(playerState.index,2);
     assert.equal(favoritesWrites,0);assert.deepEqual(p.data.rows.map(r=>r.saved),savedBefore);
 });
+test('chapter status, resume failure and explicit restart preserve the selected sentence without reporting sentence playback', async t => {
+    const full = { ...chapter, chapterAudio: { status: 'available', audioId: 'track', duration: 3600, reasons: [] } };
+    t.mock.method(content, 'book', async () => book);
+    t.mock.method(content, 'chapter', async () => full);
+    t.mock.method(content, 'snapshot', async () => book);
+    let now = Date.now(), requests = 0, audio, component;
+    t.mock.method(player, 'now', () => now);
+    t.mock.method(player, 'authorize', async (_, id, mode) => {
+        assert.equal(mode, 'chapter');
+        assert.equal(id, full.chapterId);
+        requests++;
+        return { audioId: 'track', duration: 3600, url: 'https://fixture.invalid/audio.mp3',
+            issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 5400000).toISOString() };
+    });
+    t.mock.method(player, 'factory', () => {
+        audio = { events: {}, playbackRate: 1, currentTime: 0, plays: 0,
+            play() { this.plays++; this.events.Play(); }, pause() { this.events.Pause(); },
+            seek(target) { this.target = target; }, stop() {}, destroy() {} };
+        for (const name of ['Canplay', 'Play', 'Pause', 'TimeUpdate', 'Seeked', 'Ended', 'Error'])
+            audio['on' + name] = fn => audio.events[name] = fn;
+        return audio;
+    });
+    global.Component = value => { component = value; };
+    const file = require.resolve('../components/player-dock/player-dock');
+    delete require.cache[file]; require(file);
+    const dock = { ...component.methods, properties: { chapter: full, frozen: false } };
+    const press = action => dock.action({ currentTarget: { dataset: { action } } });
+    const p = page('reader');
+    t.after(() => { p.onUnload(); delete global.Component; });
+    p.onLoad({ bookId: book.bookId, sentenceId: 's3' }); await tick();
+    p.fullPlay(); await tick();
+    assert.equal(p.data.chapterStatus, '正在准备全文');
+    audio.events.Canplay(); audio.currentTime = 123; audio.events.TimeUpdate(); await tick();
+    assert.equal(p.data.chapterStatus, '正在全文播放');
+    assert.equal(p.data.rows[2].selected, true);
+    assert.ok(p.data.rows.every(row => !row.playing));
+    press('toggle'); await tick();
+    assert.equal(p.data.chapterStatus, '全文播放已暂停');
+    now += 5500000;
+    press('toggle'); await tick(); audio.events.Canplay();
+    assert.equal(audio.target, 123); assert.equal(audio.plays, 0);
+    audio.events.Seeked(); await tick(); // The player failed to reach the requested offset.
+    assert.equal(p.data.chapterStatus, '全文播放失败');
+    assert.equal(playerState.currentTime, 123);
+    press('toggle'); await tick(); audio.events.Canplay();
+    assert.equal(audio.target, 123); audio.events.Seeked(); await tick();
+    press('restart'); await tick();
+    assert.equal(requests, 4); assert.equal(playerState.currentTime, 0);
+    audio.events.Canplay(); assert.equal(audio.target, undefined); assert.equal(audio.plays, 1);
+    audio.events.Ended(); await tick();
+    assert.equal(p.data.chapterStatus, '本章播放完毕'); assert.equal(requests, 4);
+    press('sentence'); await tick();
+    assert.equal(p.data.chapterStatus, ''); assert.equal(playerState.status, 'selected');
+    assert.equal(playerState.index, 2); assert.equal(p.data.rows[2].selected, true);
+    assert.equal(requests, 4);
+});
 test('reader favorites acknowledge writes, failure keeps star, hidden reader cannot write favorite practice progress, return restores source', async t => {
     const { favorites } = require('../models/favorites'), { favoriteId, reference } = require('../utils/favorites');
     const { createFavoritesPage } = require('../pages/favorites/view');

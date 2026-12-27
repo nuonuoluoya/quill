@@ -174,6 +174,27 @@ test('asynchronous seeked and canplay do not restart playback twice', async t =>
   a.events.Seeked(); a.events.Canplay(); a.events.Seeked();
   assert.equal(a.plays, 1);
 });
+test('chapter resume stays silent until seeked confirms a finite, nonnegative position within one second', async t => {
+  for (const position of [NaN, undefined, null, Infinity, -0.1, 1.51, 1.5]) {
+    const h = harness(t);
+    h.player.state.mode = 'chapter';
+    h.player.state.currentTime = 0.5;
+    await h.player.start();
+    const a = h.natives[0];
+    a.seek = time => { a.seeks.push(time); a.currentTime = position; };
+    a.events.Canplay();
+    assert.deepEqual(a.seeks, [0.5]);
+    assert.equal(a.plays, 0);
+    a.events.Seeked(); a.events.Seeked();
+    if (position === 1.5) assert.equal(a.plays, 1);
+    else {
+      assert.equal(a.plays, 0); assert.equal(a.destroyed, true);
+      assert.equal(h.player.state.status, 'error');
+      assert.equal(h.player.state.currentTime, 0.5);
+      assert.match(h.player.state.error, /恢复原播放位置/);
+    }
+  }
+});
 test('cancel while waiting for seeked prevents delayed playback', async t => {
   const h = harness(t);
   h.player.state.currentTime = 2;
