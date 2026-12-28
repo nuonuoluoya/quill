@@ -11,9 +11,73 @@ const { player, playerState } = require('../models/player');
 const { auth } = require('../models/auth');
 const { progressStore } = require('../models/progress');
 const { selectedBook } = require('../models/context');
+const { podcast, singleLessonPodcast, chapter: partBody } = require('./fixtures/podcast.cjs');
 const book = { bookId: 'b', buildId: 'build', textRevision: 'r', title: 'Book', chapters: [{ id: 'c', title: 'Chapter', sentenceCount: 3, playableCount: 2 }] };
 const chapter = { ...book, chapterId: 'c', chapterAudio: { status: 'unavailable', audioId: null, duration: null, reasons: ['Missing'] }, sentences: [1, 2, 3].map(index => ({ id: 's' + index, index, text: index === 3 ? 'Finding lanterns' : 'A quiet morning', audioId: index === 2 ? null : 'a' + index, duration: index === 2 ? null : 3, alignment: { status: index === 2 ? 'needs_review' : 'verified', reasons: index === 2 ? ['Review'] : [] } })) };
 const tick = () => new Promise(r => setImmediate(r));
+function mockAudio() {
+    const audio = { events: {}, playbackRate: 1, currentTime: 0, plays: 0,
+        play() { this.plays++; this.events.Play(); }, pause() { this.events.Pause(); },
+        seek(target) { this.target = target; }, stop() {}, destroy() {} };
+    for (const name of ['Canplay', 'Play', 'Pause', 'TimeUpdate', 'Seeked', 'Ended', 'Error'])
+        audio['on' + name] = fn => audio.events[name] = fn;
+    return audio;
+}
+function seriesWithoutClips() {
+    return { ...book, bookId: 'series-fixture', contentType: 'tv', contentScope: 'sample', visibility: 'private',
+        seasons: [{ id: 's1', title: '第一季', order: 1 }],
+        chapters: [{ id: 's1-c48', seasonId: 's1', episodeNumber: 48, title: 'Practice episode', sentenceCount: 2, playableCount: 0 }] };
+}
+for (const [makeBook, chapterId, label, playable] of [
+    [podcast, 'ep001-dg', '第 1 期 · 对话', 1],
+    [podcast, 'ep001-pb', '第 1 期 · 教学', 1],
+    [podcast, 'ep066-dg', '第 66 期 · 对话', 0],
+    [singleLessonPodcast, 'ep0716-lesson', '第 716 期 · 教学', 1],
+    [seriesWithoutClips, 's1-c48', '第一季 · 第 48 集', 0]
+]) {
+    test('全文播放只签发当前部分并保留禁播句位置 · ' + label, async t => {
+        const b = makeBook(), c = partBody(b, chapterId);
+        b.chapterAudioAvailableCount = b.contentChapterCount = b.chapters.length;
+        for (const entry of b.chapters) entry.chapterAudioStatus = 'available';
+        const entry = b.chapters.find(part => part.id === chapterId);
+        entry.playableCount = playable;
+        if (b.contentType === 'tv') Object.assign(c, { seasonId: entry.seasonId, episodeNumber: entry.episodeNumber });
+        c.chapterAudio = { status: 'available', audioId: chapterId + '-full', duration: 500, reasons: [] };
+        if (!playable) {
+            // A complete part may have only review sentences with no individual grants.
+            c.sentences[0] = { ...c.sentences[1], id: chapterId + '-s1', index: 1 };
+        }
+        const detail = '/books/' + b.bookId, root = detail + '/builds/' + b.buildId;
+        const path = root + '/chapters/' + chapterId, requests = [];
+        t.mock.method(require('../models/auth'), 'api', async (url, method) => {
+            if (url === detail || url === root) return b;
+            if (url === path) return c;
+            requests.push([method, url]);
+            return { ...c.chapterAudio, url: 'https://fixture.invalid/' + chapterId + '.mp3',
+                issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 900000).toISOString() };
+        });
+        const audio = mockAudio();
+        t.mock.method(player, 'factory', () => audio);
+        const p = page('reader');
+        t.after(() => { p.onUnload(); content.clear(); });
+        p.onLoad({ bookId: b.bookId, buildId: b.buildId, chapterId, sentenceId: c.sentences[1].id });
+        await tick();
+        assert.equal(p.data.chapterLabel, label);
+        assert.equal(p.data.rows.filter(row => row.available).length, playable);
+        assert.equal(playerState.status, 'unavailable');
+        assert.deepEqual(requests, []);
+        p.fullPlay(); await tick();
+        assert.equal(audio.src, 'https://fixture.invalid/' + chapterId + '.mp3');
+        audio.events.Canplay(); await tick();
+        assert.equal(p.data.chapterStatus, '正在全文播放');
+        audio.events.Ended(); await tick();
+        assert.equal(playerState.status, 'ended');
+        player.sentenceMode(); await tick();
+        assert.equal(playerState.index, 1);
+        assert.equal(playerState.status, 'unavailable');
+        assert.deepEqual(requests, [['POST', path + '/playback']]);
+    });
+}
 test('reader scroll closes without reopening from stale touchend, coalesces scroll events and permits the next gesture',async t=>{
  content.book=async()=>book;content.chapter=async()=>chapter;content.snapshot=async()=>book;
  const p=page('reader');t.after(()=>p.onUnload());p.onLoad({bookId:'b'});await tick();
@@ -55,14 +119,7 @@ test('chapter status, resume failure and explicit restart preserve the selected 
         return { audioId: 'track', duration: 3600, url: 'https://fixture.invalid/audio.mp3',
             issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 5400000).toISOString() };
     });
-    t.mock.method(player, 'factory', () => {
-        audio = { events: {}, playbackRate: 1, currentTime: 0, plays: 0,
-            play() { this.plays++; this.events.Play(); }, pause() { this.events.Pause(); },
-            seek(target) { this.target = target; }, stop() {}, destroy() {} };
-        for (const name of ['Canplay', 'Play', 'Pause', 'TimeUpdate', 'Seeked', 'Ended', 'Error'])
-            audio['on' + name] = fn => audio.events[name] = fn;
-        return audio;
-    });
+    t.mock.method(player, 'factory', () => (audio = mockAudio()));
     global.Component = value => { component = value; };
     const file = require.resolve('../components/player-dock/player-dock');
     delete require.cache[file]; require(file);
